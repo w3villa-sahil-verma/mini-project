@@ -59,7 +59,11 @@ class GalleryController:
         payload = []
         for image in page:
             if image.is_premium:
-                preview_url = f"{api_base_url}/api/v1/gallery/{image.id}/preview"
+                preview_variant = "clean" if has_premium_access else "watermarked"
+                preview_url = (
+                    f"{api_base_url}/api/v1/gallery/{image.id}/preview"
+                    f"?variant={preview_variant}"
+                )
             else:
                 preview_url = await self.storage.get_image_url(
                     image.object_key,
@@ -87,7 +91,13 @@ class GalleryController:
             },
         }
 
-    async def get_preview(self, *, image_id: int) -> bytes:
+    async def get_preview(
+        self,
+        *,
+        image_id: int,
+        user_id: int | None,
+        watermark: bool,
+    ) -> bytes:
         image = await self._get_gallery_image(image_id)
         if image.status != "READY":
             raise HTTPException(
@@ -99,7 +109,12 @@ class GalleryController:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="A backend preview is only available for premium images.",
             )
-        preview_key = self._preview_object_key(image.id)
+        if not watermark and await self._premium_access_expires_at(user_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="An active premium membership is required for the clean preview.",
+            )
+        preview_key = self._preview_object_key(image.id, watermark=watermark)
         if await self.storage.object_exists(preview_key):
             return await self.storage.get_object_bytes(preview_key)
         async with _PREVIEW_LOCKS[image.id]:
@@ -111,7 +126,7 @@ class GalleryController:
                     create_gallery_preview,
                     source,
                     image.content_type,
-                    watermark=True,
+                    watermark=watermark,
                 )
             except ValueError as error:
                 raise HTTPException(
@@ -142,11 +157,15 @@ class GalleryController:
         )
         rebuilt_ids = []
         for image in images.all():
-            preview_key = self._preview_object_key(image.id)
-            if await self.storage.object_exists(preview_key):
-                continue
-            await self._generate_gallery_preview(image)
-            rebuilt_ids.append(image.id)
+            for watermark in (True, False):
+                preview_key = self._preview_object_key(
+                    image.id,
+                    watermark=watermark,
+                )
+                if await self.storage.object_exists(preview_key):
+                    continue
+                await self._generate_gallery_preview(image, watermark=watermark)
+                rebuilt_ids.append(image.id)
         return {
             "message": "Missing gallery previews rebuilt",
             "data": {"rebuilt_ids": rebuilt_ids, "next_offset": offset + limit},
@@ -324,7 +343,12 @@ class GalleryController:
 
     async def delete_one(self, *, image_id: int) -> dict:
         image = await self._get_gallery_image(image_id)
-        await self.storage.delete_object(self._preview_object_key(image.id))
+        await self.storage.delete_object(
+            self._preview_object_key(image.id, watermark=True)
+        )
+        await self.storage.delete_object(
+            self._preview_object_key(image.id, watermark=False)
+        )
         await self.storage.delete_object(image.object_key)
         await self.db.delete(image)
         await self.db.commit()
@@ -352,7 +376,12 @@ class GalleryController:
             )
 
         for image in images:
-            await self.storage.delete_object(self._preview_object_key(image.id))
+            await self.storage.delete_object(
+                self._preview_object_key(image.id, watermark=True)
+            )
+            await self.storage.delete_object(
+                self._preview_object_key(image.id, watermark=False)
+            )
             await self.storage.delete_object(image.object_key)
         await self.db.execute(
             update(ImageAsset)
@@ -421,14 +450,21 @@ class GalleryController:
             default=None,
         )
 
-    async def _generate_gallery_preview(self, image: ImageAsset) -> None:
+    async def _generate_gallery_preview(
+        self,
+        image: ImageAsset,
+        *,
+        watermark: bool | None = None,
+    ) -> None:
+        if watermark is None:
+            watermark = image.is_premium
         source = await self.storage.get_object_bytes(image.object_key)
         try:
             preview = await asyncio.to_thread(
                 create_gallery_preview,
                 source,
                 image.content_type,
-                watermark=image.is_premium,
+                watermark=watermark,
             )
         except ValueError as error:
             raise HTTPException(
@@ -436,14 +472,15 @@ class GalleryController:
                 detail=str(error),
             ) from error
         await self.storage.put_object_bytes(
-            self._preview_object_key(image.id),
+            self._preview_object_key(image.id, watermark=watermark),
             preview,
             "image/webp",
         )
 
     @staticmethod
-    def _preview_object_key(image_id: int) -> str:
-        return f"gallery-previews/{image_id}.webp"
+    def _preview_object_key(image_id: int, *, watermark: bool = True) -> str:
+        variant = "watermarked" if watermark else "clean"
+        return f"gallery-previews/{variant}/{image_id}.webp"
 
     async def _get_gallery_image(self, image_id: int) -> ImageAsset:
         image = await self.db.scalar(

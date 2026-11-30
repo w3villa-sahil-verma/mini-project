@@ -56,13 +56,20 @@ def getPublicRouter() -> APIRouter:
     @router.get("/{image_id}/preview", include_in_schema=False)
     async def get_gallery_preview(
         image_id: int,
+        request: Request,
+        user_id: Annotated[int | None, Depends(_optional_user_id)],
         controller: Annotated[GalleryController, Depends(GalleryController)],
     ):
-        preview = await controller.get_preview(image_id=image_id)
+        watermark = request.query_params.get("variant") != "clean"
+        preview = await controller.get_preview(
+            image_id=image_id,
+            user_id=user_id,
+            watermark=watermark,
+        )
         return Response(
             content=preview,
             media_type="image/webp",
-            headers={"Cache-Control": "public, max-age=3600"},
+            headers={"Cache-Control": "private, max-age=3600"},
         )
 
     @router.get("/{image_id}/download")

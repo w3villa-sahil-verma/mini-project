@@ -173,7 +173,7 @@ class StorjDownloadUrlTests(unittest.IsolatedAsyncioTestCase):
             "https://gateway.storjshare.io/my-bucket/gallery/7/photo.jpg",
         )
 
-    async def test_preview_generates_and_stores_missing_premium_preview(self) -> None:
+    async def test_anonymous_preview_generates_watermarked_premium_preview(self) -> None:
         db = AsyncMock()
         db.scalar.return_value = SimpleNamespace(
             status="READY",
@@ -188,13 +188,72 @@ class StorjDownloadUrlTests(unittest.IsolatedAsyncioTestCase):
         storage.get_object_bytes.return_value = GalleryPreviewTests.create_jpeg()
         controller = GalleryController(db=db, storage=storage)
 
-        preview = await controller.get_preview(image_id=1)
+        preview = await controller.get_preview(
+            image_id=1,
+            user_id=None,
+            watermark=True,
+        )
 
         with Image.open(BytesIO(preview)) as decoded:
             self.assertEqual(decoded.format, "WEBP")
             self.assertEqual(decoded.size, (512, 256))
         storage.get_object_bytes.assert_awaited_once_with("gallery/1/photo.jpg")
         storage.put_object_bytes.assert_awaited_once()
+
+    async def test_clean_premium_preview_requires_active_membership(self) -> None:
+        db = AsyncMock()
+        db.scalar.side_effect = [
+            SimpleNamespace(
+                status="READY",
+                is_gallery=True,
+                id=1,
+                is_premium=True,
+                object_key="gallery/1/photo.jpg",
+                content_type="image/jpeg",
+            ),
+            None,
+        ]
+        storage = AsyncMock()
+        controller = GalleryController(db=db, storage=storage)
+
+        with self.assertRaises(HTTPException) as raised:
+            await controller.get_preview(
+                image_id=1,
+                user_id=42,
+                watermark=False,
+            )
+
+        self.assertEqual(raised.exception.status_code, 403)
+        storage.get_object_bytes.assert_not_awaited()
+
+    async def test_member_clean_preview_uses_separate_cache_key(self) -> None:
+        db = AsyncMock()
+        db.scalar.side_effect = [
+            SimpleNamespace(
+                status="READY",
+                is_gallery=True,
+                id=1,
+                is_premium=True,
+                object_key="gallery/1/photo.jpg",
+                content_type="image/jpeg",
+            ),
+            datetime.now(timezone.utc) + timedelta(hours=1),
+        ]
+        storage = AsyncMock()
+        storage.object_exists.return_value = True
+        storage.get_object_bytes.return_value = b"clean-preview"
+        controller = GalleryController(db=db, storage=storage)
+
+        preview = await controller.get_preview(
+            image_id=1,
+            user_id=42,
+            watermark=False,
+        )
+
+        self.assertEqual(preview, b"clean-preview")
+        storage.get_object_bytes.assert_awaited_once_with(
+            "gallery-previews/clean/1.webp"
+        )
 
     async def test_high_resolution_download_is_denied_without_eligible_plan(self) -> None:
         db = AsyncMock()
@@ -289,7 +348,7 @@ class GalleryBrowseTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             response["data"]["items"][1]["image_url"],
-            "https://api.example/api/v1/gallery/8/preview",
+            "https://api.example/api/v1/gallery/8/preview?variant=watermarked",
         )
         self.assertFalse(response["data"]["items"][0]["is_premium"])
         self.assertTrue(response["data"]["items"][1]["is_premium"])
@@ -300,6 +359,37 @@ class GalleryBrowseTests(unittest.IsolatedAsyncioTestCase):
             use_public_url=False,
         )
         storage.object_exists.assert_not_awaited()
+
+    async def test_premium_member_gets_clean_premium_preview_url(self) -> None:
+        db = AsyncMock()
+        db.scalar.side_effect = [
+            datetime.now(timezone.utc) + timedelta(hours=1),
+            None,
+        ]
+        db.execute.return_value = SimpleNamespace(all=lambda: [])
+        premium_image = SimpleNamespace(
+            id=8,
+            is_gallery=True,
+            status="READY",
+            is_premium=True,
+            original_filename="premium.jpg",
+            object_key="gallery/7/premium.jpg",
+            content_type="image/jpeg",
+        )
+        db.scalars.return_value = SimpleNamespace(all=lambda: [premium_image])
+        storage = AsyncMock()
+        controller = GalleryController(db=db, storage=storage)
+
+        response = await controller.browse(
+            offset=0,
+            user_id=42,
+            api_base_url="https://api.example",
+        )
+
+        self.assertEqual(
+            response["data"]["items"][0]["image_url"],
+            "https://api.example/api/v1/gallery/8/preview?variant=clean",
+        )
 
 
 if __name__ == "__main__":
