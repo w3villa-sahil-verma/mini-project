@@ -42,6 +42,7 @@ def getPublicRouter() -> APIRouter:
 
     @router.get("")
     async def browse_gallery(
+        request: Request,
         controller: Annotated[GalleryController, Depends(GalleryController)],
         offset: Annotated[int, Query(ge=0)] = 0,
         user_id: Annotated[int | None, Depends(_optional_user_id)] = None,
