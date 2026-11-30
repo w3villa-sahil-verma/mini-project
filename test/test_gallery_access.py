@@ -135,6 +135,18 @@ class GalleryPreviewTests(unittest.TestCase):
             )
 
 class StorjDownloadUrlTests(unittest.IsolatedAsyncioTestCase):
+    def test_public_gallery_url_uses_storj_gateway_when_base_is_unset(self) -> None:
+        storage = StorjStorage()
+        storage._endpoint = "https://gateway.storjshare.io"
+        storage._bucket = "my-bucket"
+        storage._public_base_url = ""
+
+        self.assertEqual(
+            storage.public_url("gallery/7/photo name.jpg"),
+            "https://gateway.storjshare.io/my-bucket/gallery/7/photo%20name.jpg",
+        )
+        self.assertIsNone(storage.public_url("profile-images/7/avatar.jpg"))
+
     async def test_preview_serves_stored_preview_without_decoding_original(self) -> None:
         db = AsyncMock()
         db.scalar.return_value = SimpleNamespace(

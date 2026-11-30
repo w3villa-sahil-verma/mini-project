@@ -199,12 +199,20 @@ class StorjStorage:
             ) from error
 
     def public_url(self, object_key: str) -> str | None:
-        base_url = self._public_base_url
-        if not base_url:
-            return None
         bucket = self._bucket
         if not bucket:
             return None
+        base_url = self._public_base_url
+        if not base_url:
+            # Public gallery objects use Storj's gateway delivery directly.
+            # Keep private buckets private by leaving this unset only when the
+            # bucket has not been configured for public access.
+            if not object_key.startswith("gallery/"):
+                return None
+            endpoint = self._endpoint.rstrip("/")
+            if "gateway.storjshare.io" not in endpoint:
+                return None
+            base_url = "https://gateway.storjshare.io"
         path_segments = [
             segment
             for segment in urlsplit(base_url).path.strip("/").split("/")
