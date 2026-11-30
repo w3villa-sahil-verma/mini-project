@@ -213,13 +213,6 @@ class StorjStorage:
             if "gateway.storjshare.io" not in endpoint:
                 return None
             base_url = "https://gateway.storjshare.io"
-        path_segments = [
-            segment
-            for segment in urlsplit(base_url).path.strip("/").split("/")
-            if segment
-        ]
-        if path_segments == ["raw"]:
-            return None
         return (
             f"{base_url}/{quote(bucket, safe='')}"
             f"/{quote(object_key, safe='/')}"

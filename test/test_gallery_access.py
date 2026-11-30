@@ -147,22 +147,38 @@ class StorjDownloadUrlTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(storage.public_url("profile-images/7/avatar.jpg"))
 
-    async def test_preview_serves_stored_preview_without_decoding_original(self) -> None:
+    def test_public_gallery_url_uses_configured_linksharing_prefix(self) -> None:
+        storage = StorjStorage()
+        storage._bucket = "my-bucket"
+        storage._public_base_url = "https://link.storjshare.io/raw/access-grant"
+
+        self.assertEqual(
+            storage.public_url("gallery/7/photo.jpg"),
+            "https://link.storjshare.io/raw/access-grant/my-bucket/gallery/7/photo.jpg",
+        )
+
+    async def test_preview_generates_and_stores_missing_premium_preview(self) -> None:
         db = AsyncMock()
         db.scalar.return_value = SimpleNamespace(
             status="READY",
             is_gallery=True,
             id=1,
+            is_premium=True,
+            object_key="gallery/1/photo.jpg",
+            content_type="image/jpeg",
         )
         storage = AsyncMock()
-        storage.get_object_bytes.return_value = b"webp-preview"
+        storage.object_exists.return_value = False
+        storage.get_object_bytes.return_value = GalleryPreviewTests.create_jpeg()
         controller = GalleryController(db=db, storage=storage)
 
         preview = await controller.get_preview(image_id=1)
 
-        self.assertEqual(preview, b"webp-preview")
-        storage.get_object_bytes.assert_awaited_once_with("gallery-previews/1.webp")
-        storage.object_exists.assert_not_awaited()
+        with Image.open(BytesIO(preview)) as decoded:
+            self.assertEqual(decoded.format, "WEBP")
+            self.assertEqual(decoded.size, (512, 256))
+        storage.get_object_bytes.assert_awaited_once_with("gallery/1/photo.jpg")
+        storage.put_object_bytes.assert_awaited_once()
 
     async def test_high_resolution_download_is_denied_without_eligible_plan(self) -> None:
         db = AsyncMock()

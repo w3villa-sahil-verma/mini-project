@@ -1,4 +1,5 @@
 import asyncio
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import PurePath
 from typing import Annotated
@@ -20,6 +21,7 @@ from src.uploads.controller.Controller import ALLOWED_IMAGE_TYPES, MAX_IMAGE_SIZ
 
 GALLERY_PAGE_SIZE = 24
 MAX_BULK_DELETE = 100
+_PREVIEW_LOCKS: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 class GalleryController:
     def __init__(
@@ -99,8 +101,28 @@ class GalleryController:
         preview_key = self._preview_object_key(image.id)
         if await self.storage.object_exists(preview_key):
             return await self.storage.get_object_bytes(preview_key)
-        await self._generate_gallery_preview(image)
-        return await self.storage.get_object_bytes(preview_key)
+        async with _PREVIEW_LOCKS[image.id]:
+            if await self.storage.object_exists(preview_key):
+                return await self.storage.get_object_bytes(preview_key)
+            source = await self.storage.get_object_bytes(image.object_key)
+            try:
+                preview = await asyncio.to_thread(
+                    create_gallery_preview,
+                    source,
+                    image.content_type,
+                    watermark=True,
+                )
+            except ValueError as error:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=str(error),
+                ) from error
+            await self.storage.put_object_bytes(
+                preview_key,
+                preview,
+                "image/webp",
+            )
+            return preview
 
     async def rebuild_missing_previews(self, *, offset: int, limit: int) -> dict:
         images = await self.db.scalars(
