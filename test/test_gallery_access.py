@@ -200,29 +200,35 @@ class StorjDownloadUrlTests(unittest.IsolatedAsyncioTestCase):
 
 
 class GalleryBrowseTests(unittest.IsolatedAsyncioTestCase):
-    async def test_browse_returns_200_shape_when_preview_storage_fails(self) -> None:
+    async def test_public_images_use_storj_url_and_premium_uses_backend(self) -> None:
         db = AsyncMock()
         db.scalar.side_effect = [None, None]
         db.execute.return_value = SimpleNamespace(all=lambda: [])
-        image = SimpleNamespace(
+        public_image = SimpleNamespace(
             id=7,
             is_gallery=True,
             status="READY",
-            is_premium=True,
+            is_premium=False,
             original_filename="photo.jpg",
             object_key="gallery/7/photo.jpg",
             content_type="image/jpeg",
         )
-        db.scalars.return_value = SimpleNamespace(all=lambda: [image])
-
-        storage = AsyncMock()
-        storage.public_url = MagicMock(return_value=None)
-        storage.object_exists.side_effect = HTTPException(
-            status_code=502,
-            detail="Could not check the stored image.",
+        premium_image = SimpleNamespace(
+            id=8,
+            is_gallery=True,
+            status="READY",
+            is_premium=True,
+            original_filename="premium.jpg",
+            object_key="gallery/7/premium.jpg",
+            content_type="image/jpeg",
         )
-        storage.get_object_bytes.return_value = GalleryPreviewTests.create_jpeg()
-        storage.get_image_url.return_value = "https://storage.example/preview"
+        storage = AsyncMock()
+        storage.public_url = MagicMock(
+            side_effect=lambda key: f"https://storj.example/{key}"
+        )
+        db.scalars.return_value = SimpleNamespace(
+            all=lambda: [public_image, premium_image]
+        )
         controller = GalleryController(db=db, storage=storage)
 
         response = await controller.browse(
@@ -231,10 +237,18 @@ class GalleryBrowseTests(unittest.IsolatedAsyncioTestCase):
             api_base_url="https://api.example",
         )
 
-        self.assertIsNone(response["data"]["items"][0]["image_url"])
-        self.assertTrue(response["data"]["items"][0]["is_premium"])
+        self.assertEqual(
+            response["data"]["items"][0]["image_url"],
+            "https://storj.example/gallery/7/photo.jpg",
+        )
+        self.assertEqual(
+            response["data"]["items"][1]["image_url"],
+            "https://api.example/api/v1/gallery/8/preview",
+        )
+        self.assertFalse(response["data"]["items"][0]["is_premium"])
+        self.assertTrue(response["data"]["items"][1]["is_premium"])
         self.assertFalse(response["data"]["has_premium_access"])
-        storage.get_image_url.assert_not_awaited()
+        storage.object_exists.assert_not_awaited()
 
 
 if __name__ == "__main__":

@@ -56,18 +56,13 @@ class GalleryController:
 
         payload = []
         for image in page:
-            preview_key = self._preview_object_key(image.id)
-            preview_url = self.storage.public_url(preview_key)
-            if preview_url is None:
-                try:
-                    preview_exists = await self.storage.object_exists(preview_key)
-                except HTTPException:
-                    preview_exists = False
-                preview_url = (
-                    f"{api_base_url}/api/v1/gallery/{image.id}/preview"
-                    if preview_exists
-                    else None
-                )
+            preview_url = (
+                f"{api_base_url}/api/v1/gallery/{image.id}/preview"
+                if image.is_premium
+                else self.storage.public_url(image.object_key)
+            )
+            if preview_url is None and image.is_premium:
+                preview_url = f"{api_base_url}/api/v1/gallery/{image.id}/preview"
             payload.append(
                 {
                     "id": image.id,
@@ -96,7 +91,15 @@ class GalleryController:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Gallery image not found.",
             )
+        if not image.is_premium:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="A backend preview is only available for premium images.",
+            )
         preview_key = self._preview_object_key(image.id)
+        if await self.storage.object_exists(preview_key):
+            return await self.storage.get_object_bytes(preview_key)
+        await self._generate_gallery_preview(image)
         return await self.storage.get_object_bytes(preview_key)
 
     async def rebuild_missing_previews(self, *, offset: int, limit: int) -> dict:
