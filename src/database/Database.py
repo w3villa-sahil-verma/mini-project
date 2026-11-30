@@ -35,7 +35,7 @@ class Database:
     async def connect(self):
         self.engine = create_async_engine(
             self.DATABASE_URL,
-            echo=True,
+            echo=False,
         )
 
     async def initialize_database(self):
@@ -57,7 +57,7 @@ class Database:
 
         self.engine = create_async_engine(
             self.DATABASE_URL_WITH_DB,
-            echo=True,
+            echo=False,
         )
 
         # 4. Create tables

@@ -56,12 +56,24 @@ class GalleryController:
 
         payload = []
         for image in page:
+            preview_key = self._preview_object_key(image.id)
+            preview_url = self.storage.public_url(preview_key)
+            if preview_url is None:
+                try:
+                    preview_exists = await self.storage.object_exists(preview_key)
+                except HTTPException:
+                    preview_exists = False
+                preview_url = (
+                    f"{api_base_url}/api/v1/gallery/{image.id}/preview"
+                    if preview_exists
+                    else None
+                )
             payload.append(
                 {
                     "id": image.id,
                     "is_premium": image.is_premium,
                     "filename": image.original_filename,
-                    "image_url": f"{api_base_url}/api/v1/gallery/{image.id}/preview",
+                    "image_url": preview_url,
                     "can_download": download_expires_at is not None,
                 }
             )
@@ -85,10 +97,30 @@ class GalleryController:
                 detail="Gallery image not found.",
             )
         preview_key = self._preview_object_key(image.id)
-        if not await self.storage.object_exists(preview_key):
-            # Older gallery uploads may predate stored previews.
-            await self._generate_gallery_preview(image)
         return await self.storage.get_object_bytes(preview_key)
+
+    async def rebuild_missing_previews(self, *, offset: int, limit: int) -> dict:
+        images = await self.db.scalars(
+            select(ImageAsset)
+            .where(
+                ImageAsset.is_gallery.is_(True),
+                ImageAsset.status == "READY",
+            )
+            .order_by(ImageAsset.id.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+        rebuilt_ids = []
+        for image in images.all():
+            preview_key = self._preview_object_key(image.id)
+            if await self.storage.object_exists(preview_key):
+                continue
+            await self._generate_gallery_preview(image)
+            rebuilt_ids.append(image.id)
+        return {
+            "message": "Missing gallery previews rebuilt",
+            "data": {"rebuilt_ids": rebuilt_ids, "next_offset": offset + limit},
+        }
 
     async def create_download(self, *, image_id: int, user_id: int) -> dict:
         image = await self._get_gallery_image(image_id)

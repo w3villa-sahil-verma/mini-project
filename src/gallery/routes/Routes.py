@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 from src.common.token.JwtService import JwtTokenService
 from src.gallery.controller.Controller import GalleryController
-from src.middlewares.authorization import require_access_token
+from src.middlewares.authorization import require_access_token, require_role
 
 
 class AdminGalleryUploadRequest(BaseModel):
@@ -89,6 +89,18 @@ def getAdminRouter() -> APIRouter:
         page_size: Annotated[int, Query(ge=1, le=100)] = 24,
     ):
         return await controller.list_admin(page=page, page_size=page_size)
+
+    @router.post("/repair-previews")
+    async def repair_missing_previews(
+        current_user: Annotated[dict, Depends(require_role("ADMIN"))],
+        controller: Annotated[GalleryController, Depends(GalleryController)],
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=3)] = 3,
+    ):
+        return await controller.rebuild_missing_previews(
+            offset=offset,
+            limit=limit,
+        )
 
     @router.post("/presign", status_code=201)
     async def presign_image(

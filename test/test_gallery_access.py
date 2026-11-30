@@ -93,7 +93,7 @@ class GalleryPreviewTests(unittest.TestCase):
 
         with Image.open(BytesIO(preview)) as result:
             self.assertEqual(result.format, "WEBP")
-            self.assertEqual(result.size, (960, 480))
+            self.assertEqual(result.size, (512, 256))
 
     def test_premium_preview_contains_watermark(self) -> None:
         source = self.create_jpeg()
@@ -123,7 +123,7 @@ class GalleryPreviewTests(unittest.TestCase):
             )
 
     def test_rejects_oversized_image_dimensions(self) -> None:
-        image = Image.new("RGB", (5001, 5000), color="white")
+        image = Image.new("RGB", (3001, 2001), color="white")
         output = BytesIO()
         image.save(output, format="JPEG")
 
@@ -134,8 +134,24 @@ class GalleryPreviewTests(unittest.TestCase):
                 watermark=True,
             )
 
-
 class StorjDownloadUrlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preview_serves_stored_preview_without_decoding_original(self) -> None:
+        db = AsyncMock()
+        db.scalar.return_value = SimpleNamespace(
+            status="READY",
+            is_gallery=True,
+            id=1,
+        )
+        storage = AsyncMock()
+        storage.get_object_bytes.return_value = b"webp-preview"
+        controller = GalleryController(db=db, storage=storage)
+
+        preview = await controller.get_preview(image_id=1)
+
+        self.assertEqual(preview, b"webp-preview")
+        storage.get_object_bytes.assert_awaited_once_with("gallery-previews/1.webp")
+        storage.object_exists.assert_not_awaited()
+
     async def test_high_resolution_download_is_denied_without_eligible_plan(self) -> None:
         db = AsyncMock()
         db.scalar.return_value = SimpleNamespace(
@@ -200,6 +216,7 @@ class GalleryBrowseTests(unittest.IsolatedAsyncioTestCase):
         db.scalars.return_value = SimpleNamespace(all=lambda: [image])
 
         storage = AsyncMock()
+        storage.public_url = MagicMock(return_value=None)
         storage.object_exists.side_effect = HTTPException(
             status_code=502,
             detail="Could not check the stored image.",
@@ -208,7 +225,11 @@ class GalleryBrowseTests(unittest.IsolatedAsyncioTestCase):
         storage.get_image_url.return_value = "https://storage.example/preview"
         controller = GalleryController(db=db, storage=storage)
 
-        response = await controller.browse(offset=0, user_id=42)
+        response = await controller.browse(
+            offset=0,
+            user_id=42,
+            api_base_url="https://api.example",
+        )
 
         self.assertIsNone(response["data"]["items"][0]["image_url"])
         self.assertTrue(response["data"]["items"][0]["is_premium"])
