@@ -58,13 +58,14 @@ class GalleryController:
 
         payload = []
         for image in page:
-            preview_url = (
-                f"{api_base_url}/api/v1/gallery/{image.id}/preview"
-                if image.is_premium
-                else self.storage.public_url(image.object_key)
-            )
-            if preview_url is None and image.is_premium:
+            if image.is_premium:
                 preview_url = f"{api_base_url}/api/v1/gallery/{image.id}/preview"
+            else:
+                preview_url = await self.storage.get_image_url(
+                    image.object_key,
+                    expires_in=3600,
+                    use_public_url=False,
+                )
             payload.append(
                 {
                     "id": image.id,

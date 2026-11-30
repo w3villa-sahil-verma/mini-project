@@ -252,8 +252,10 @@ class GalleryBrowseTests(unittest.IsolatedAsyncioTestCase):
             content_type="image/jpeg",
         )
         storage = AsyncMock()
-        storage.public_url = MagicMock(
-            side_effect=lambda key: f"https://storj.example/{key}"
+        storage.get_image_url.side_effect = lambda key, **kwargs: (
+            f"https://gateway.storjshare.io/my-bucket/{key}?AWSAccessKeyId=test"
+            if kwargs.get("use_public_url") is False
+            else None
         )
         db.scalars.return_value = SimpleNamespace(
             all=lambda: [public_image, premium_image]
@@ -268,7 +270,7 @@ class GalleryBrowseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             response["data"]["items"][0]["image_url"],
-            "https://storj.example/gallery/7/photo.jpg",
+            "https://gateway.storjshare.io/my-bucket/gallery/7/photo.jpg?AWSAccessKeyId=test",
         )
         self.assertEqual(
             response["data"]["items"][1]["image_url"],
@@ -277,6 +279,11 @@ class GalleryBrowseTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(response["data"]["items"][0]["is_premium"])
         self.assertTrue(response["data"]["items"][1]["is_premium"])
         self.assertFalse(response["data"]["has_premium_access"])
+        storage.get_image_url.assert_awaited_once_with(
+            "gallery/7/photo.jpg",
+            expires_in=3600,
+            use_public_url=False,
+        )
         storage.object_exists.assert_not_awaited()
 
 
