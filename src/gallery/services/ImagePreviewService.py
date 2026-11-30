@@ -3,7 +3,7 @@ from io import BytesIO
 from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
 PREVIEW_MAX_DIMENSION = 512
-PREVIEW_MAX_PIXELS = 6_000_000
+PREVIEW_MAX_PIXELS = 25_000_000
 CONTENT_TYPE_FORMATS = {
     "image/jpeg": "JPEG",
     "image/png": "PNG",
@@ -28,15 +28,16 @@ def create_gallery_preview(
             if source.width * source.height > PREVIEW_MAX_PIXELS:
                 raise ValueError("Uploaded image dimensions are too large.")
 
-            # Ask Pillow to reduce JPEG data while decoding when supported. This
-            # avoids holding a full-resolution decoded image for common uploads.
-            if source.format == "JPEG":
-                source.draft("RGB", (PREVIEW_MAX_DIMENSION, PREVIEW_MAX_DIMENSION))
-            preview = ImageOps.exif_transpose(source)
-            preview.thumbnail(
+            # Decode at reduced resolution where the format supports it.
+            # Pillow's JPEG draft uses decoder-side scaling and avoids allocating
+            # the full source bitmap on the 512 MB Render instance.
+            source.draft("RGB", (PREVIEW_MAX_DIMENSION, PREVIEW_MAX_DIMENSION))
+            source.thumbnail(
                 (PREVIEW_MAX_DIMENSION, PREVIEW_MAX_DIMENSION),
                 Image.Resampling.BOX,
             )
+            source.load()
+            preview = ImageOps.exif_transpose(source)
             preview = _flatten_to_rgb(preview)
 
             if watermark:

@@ -95,6 +95,21 @@ class GalleryPreviewTests(unittest.TestCase):
             self.assertEqual(result.format, "WEBP")
             self.assertEqual(result.size, (512, 256))
 
+    def test_preview_downsamples_images_above_previous_pixel_limit(self) -> None:
+        image = Image.new("RGB", (3200, 2400), color=(70, 100, 130))
+        output = BytesIO()
+        image.save(output, format="JPEG")
+
+        preview = create_gallery_preview(
+            output.getvalue(),
+            "image/jpeg",
+            watermark=True,
+        )
+
+        with Image.open(BytesIO(preview)) as result:
+            self.assertEqual(result.format, "WEBP")
+            self.assertLessEqual(max(result.size), 512)
+
     def test_premium_preview_contains_watermark(self) -> None:
         source = self.create_jpeg()
         clean_preview = create_gallery_preview(
@@ -123,7 +138,7 @@ class GalleryPreviewTests(unittest.TestCase):
             )
 
     def test_rejects_oversized_image_dimensions(self) -> None:
-        image = Image.new("RGB", (3001, 2001), color="white")
+        image = Image.new("RGB", (5001, 5000), color="white")
         output = BytesIO()
         image.save(output, format="JPEG")
 
