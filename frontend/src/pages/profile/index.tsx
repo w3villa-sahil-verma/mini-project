@@ -379,10 +379,35 @@ function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
   });
 }
 
-function downloadProfilePdf(profile: Profile) {
+async function downloadProfilePdf(
+  profile: Profile,
+  profileImageUrl: string | null,
+) {
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const left = 56;
   let y = 72;
+
+  if (profileImageUrl) {
+    try {
+      const response = await fetch(profileImageUrl);
+      if (response.ok) {
+        const imageBlob = await response.blob();
+        const imageData = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") resolve(reader.result);
+            else reject(new Error("Could not read profile image."));
+          };
+          reader.onerror = () => reject(new Error("Could not read profile image."));
+          reader.readAsDataURL(imageBlob);
+        });
+        const imageType = imageBlob.type === "image/png" ? "PNG" : "JPEG";
+        doc.addImage(imageData, imageType, 455, 48, 84, 84);
+      }
+    } catch {
+      // Keep profile export available if the image cannot be fetched or embedded.
+    }
+  }
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(22);
@@ -714,7 +739,10 @@ export function ProfilePage() {
             </p>
           </div>
         </div>
-        <Button variant="outline" onClick={() => downloadProfilePdf(profile)}>
+        <Button
+          variant="outline"
+          onClick={() => void downloadProfilePdf(profile, profileImageUrl)}
+        >
           <Download className="size-4" />
           Download profile
         </Button>

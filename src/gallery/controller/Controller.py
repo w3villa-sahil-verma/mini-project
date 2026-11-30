@@ -84,20 +84,11 @@ class GalleryController:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Gallery image not found.",
             )
-
-        source = await self.storage.get_object_bytes(image.object_key)
-        try:
-            return await asyncio.to_thread(
-                create_gallery_preview,
-                source,
-                image.content_type,
-                watermark=image.is_premium,
-            )
-        except ValueError as error:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(error),
-            ) from error
+        preview_key = self._preview_object_key(image.id)
+        if not await self.storage.object_exists(preview_key):
+            # Older gallery uploads may predate stored previews.
+            await self._generate_gallery_preview(image)
+        return await self.storage.get_object_bytes(preview_key)
 
     async def create_download(self, *, image_id: int, user_id: int) -> dict:
         image = await self._get_gallery_image(image_id)
@@ -258,8 +249,9 @@ class GalleryController:
 
     async def set_premium(self, *, image_id: int, is_premium: bool) -> dict:
         image = await self._get_gallery_image(image_id)
+        changed = image.is_premium != is_premium
         image.is_premium = is_premium
-        if image.status == "READY":
+        if image.status == "READY" and changed:
             await self._generate_gallery_preview(image)
         image.updated_at = datetime.now(timezone.utc)
         await self.db.commit()
