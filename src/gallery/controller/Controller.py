@@ -117,11 +117,15 @@ class GalleryController:
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail=str(error),
                 ) from error
-            await self.storage.put_object_bytes(
-                preview_key,
-                preview,
-                "image/webp",
-            )
+            try:
+                await self.storage.put_object_bytes(
+                    preview_key,
+                    preview,
+                    "image/webp",
+                )
+            except HTTPException:
+                # Keep the current response usable if preview caching fails.
+                pass
             return preview
 
     async def rebuild_missing_previews(self, *, offset: int, limit: int) -> dict:

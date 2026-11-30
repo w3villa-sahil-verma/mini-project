@@ -202,17 +202,18 @@ class StorjStorage:
         bucket = self._bucket
         if not bucket:
             return None
-        base_url = self._public_base_url
-        if not base_url:
-            # Public gallery objects use Storj's gateway delivery directly.
-            # Keep private buckets private by leaving this unset only when the
-            # bucket has not been configured for public access.
-            if not object_key.startswith("gallery/"):
-                return None
-            endpoint = self._endpoint.rstrip("/")
-            if "gateway.storjshare.io" not in endpoint:
-                return None
+        if not object_key.startswith("gallery/"):
+            return None
+        # Gallery source images are public via Storj's S3 gateway URL. The
+        # Linksharing /raw URL is a different format and does not work for this
+        # bucket, as confirmed by the working admin image request.
+        endpoint = self._endpoint.rstrip("/")
+        if "gateway.storjshare.io" in endpoint:
             base_url = "https://gateway.storjshare.io"
+        elif self._public_base_url and "/raw/" not in self._public_base_url:
+            base_url = self._public_base_url
+        else:
+            return None
         return (
             f"{base_url}/{quote(bucket, safe='')}"
             f"/{quote(object_key, safe='/')}"

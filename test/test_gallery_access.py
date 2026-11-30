@@ -147,14 +147,15 @@ class StorjDownloadUrlTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(storage.public_url("profile-images/7/avatar.jpg"))
 
-    def test_public_gallery_url_uses_configured_linksharing_prefix(self) -> None:
+    def test_public_gallery_url_prefers_working_storj_gateway(self) -> None:
         storage = StorjStorage()
+        storage._endpoint = "https://gateway.storjshare.io"
         storage._bucket = "my-bucket"
         storage._public_base_url = "https://link.storjshare.io/raw/access-grant"
 
         self.assertEqual(
             storage.public_url("gallery/7/photo.jpg"),
-            "https://link.storjshare.io/raw/access-grant/my-bucket/gallery/7/photo.jpg",
+            "https://gateway.storjshare.io/my-bucket/gallery/7/photo.jpg",
         )
 
     async def test_preview_generates_and_stores_missing_premium_preview(self) -> None:
